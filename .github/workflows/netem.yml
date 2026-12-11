@@ -1,0 +1,56 @@
+name: Private TCP Netem Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Measured rounds per test cell (50 for final paper, 20 for quick check)"
+        required: false
+        default: "50"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  netem:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Load sch_netem kernel module
+        run: |
+          set -euxo pipefail
+          if ! sudo modprobe sch_netem 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends iproute2 "linux-modules-extra-$(uname -r)" \
+              || sudo apt-get install -y --no-install-recommends iproute2 linux-modules-extra-azure
+            sudo modprobe sch_netem
+          fi
+          lsmod | grep -i netem || echo "sch_netem built-in or loaded"
+
+      - name: Run multi-region warm & cold TCP packet-loss sweep
+        run: |
+          set -euxo pipefail
+          ROUNDS="${{ inputs.rounds || '50' }}"
+          sudo python3 netem_only.py \
+            --rounds "${ROUNDS}" \
+            --phase-rounds 20 \
+            --workers 4 \
+            --out netem_warm_cold.csv \
+            --out-summary netem_summary_speedups.csv \
+            --out-3phase netem_3phase_exchange.csv
+          sudo chown "$(id -u):$(id -g)" netem_warm_cold.csv netem_summary_speedups.csv netem_3phase_exchange.csv
+          cat netem_summary_speedups.csv
+
+      - name: Upload CSV results
+        uses: actions/upload-artifact@v6
+        with:
+          name: netem-results
+          path: |
+            netem_warm_cold.csv
+            netem_summary_speedups.csv
+            netem_3phase_exchange.csv
+          retention-days: 7
